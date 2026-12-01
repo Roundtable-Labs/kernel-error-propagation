@@ -1,4 +1,4 @@
-"""Tests for kep.compare on synthetic runs. No model, no GPU.
+"""No model, no GPU.
 
 Run from the project root:  uv run --with pytest python -m pytest tests
 """

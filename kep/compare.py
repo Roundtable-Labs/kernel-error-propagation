@@ -44,11 +44,7 @@ _SCHEMA = {
 
 
 def _pos_dim(name: str, t: torch.Tensor, n_pos: int) -> int | None:
-    """Dimension that indexes token positions, or None if the hook has none.
-
-    A heuristic on the name and shape. A hook with no matching dimension is
-    compared as one whole tensor.
-    """
+    """Dimension that indexes token positions, or None (heuristic on name and shape)."""
     if name.endswith(_ATTN_GRID):
         return 2 if t.ndim == 4 and t.shape[2] == n_pos else None
     return 1 if t.ndim >= 2 and t.shape[1] == n_pos else None
@@ -60,7 +56,6 @@ def _masked(t: torch.Tensor) -> torch.Tensor:
 
 
 def _rows(x: torch.Tensor, pos_dim: int | None) -> torch.Tensor:
-    """Reshape to ``[n_positions, -1]``, or ``[1, -1]`` without a position dimension."""
     if pos_dim is None:
         return x.reshape(1, -1)
     return x.movedim(pos_dim, 0).reshape(x.shape[pos_dim], -1)
@@ -72,8 +67,8 @@ def _delta(
     """``ref`` and ``x - ref`` as float64 rows.
 
     Entries masked in both tensors are zeroed in both, since their stored values
-    differ only by the dtype (fp32 minimum vs bf16 minimum). An entry masked in
-    only one tensor is kept, so a mask bug shows up as a huge error.
+    differ only by dtype (fp32 vs bf16 minimum). An entry masked in only one is
+    kept, so a mask bug shows up as a huge error.
     """
     both = _masked(ref) & _masked(x)
     r = ref.to(torch.float64).masked_fill(both, 0)
@@ -82,7 +77,6 @@ def _delta(
 
 
 def _metrics(r: torch.Tensor, d: torch.Tensor) -> dict[str, torch.Tensor]:
-    """Per-row metrics from reference rows ``r`` and error rows ``d``."""
     x = r + d
     rn, xn, dn = r.norm(dim=1), x.norm(dim=1), d.norm(dim=1)
     cos = (x * r).sum(dim=1) / (rn * xn).clamp_min(torch.finfo(torch.float64).tiny)
@@ -98,8 +92,8 @@ def _metrics(r: torch.Tensor, d: torch.Tensor) -> dict[str, torch.Tensor]:
 def _shared_aliases(ref: Run, others: list[Run]) -> dict[str, str]:
     """Aliases of ``ref`` that are the same alias of the same hook in every other run.
 
-    A hook that is an alias in ``ref`` but not in ``test`` (a perturbation split
-    them) must still be compared, so only aliases common to all runs are skipped.
+    A hook aliased in ``ref`` but not in ``test`` (a perturbation split them) must
+    still be compared.
     """
     shared = ref.aliases()
     for run in others:
@@ -121,21 +115,16 @@ def compare(
 ) -> pl.DataFrame:
     """Per-hook error of ``test`` against ``ref``, in long format for plotting.
 
-    The runs must have identical ``meta.token_ids`` and ``meta.hooks``.
-    Exact aliases are compared once. Hooks that are not floating point are skipped.
-    Everything is computed in float64, so ``ref`` and ``test`` may differ in dtype
-    and device.
+    The runs must have identical ``meta.token_ids`` and ``meta.hooks``. Exact
+    aliases are compared once and non-floating hooks skipped. Everything is float64,
+    so ``ref`` and ``test`` may differ in dtype and device.
 
     Args:
-        ref: The trusted run, e.g. fp32 with eager attention (``Y_R`` in Ekka).
-        test: The run under evaluation, e.g. bf16, another kernel or int4 weights
-            (``X_T``).
-        baseline: Optional trusted run at the same precision as ``test``, e.g. bf16
-            with eager attention (``X_R``). Adds ``base_abs_l2`` and ``error_ratio``.
-            Giving ``test`` the same implementation as ``baseline`` should give a
-            ratio of 1.
-        eps: Added to the denominator of ``error_ratio``. The paper does not give
-            its value.
+        ref: Trusted run, e.g. fp32 (``Y_R`` in Ekka).
+        test: Run under evaluation, e.g. bf16 or int4 weights (``X_T``).
+        baseline: Optional trusted run at ``test``'s precision (``X_R``). Adds
+            ``base_abs_l2`` and ``error_ratio``.
+        eps: Added to the ``error_ratio`` denominator; the paper gives no value.
 
     Returns:
         One row per (hook, position, metric) with columns
@@ -200,10 +189,10 @@ def compare(
 
 
 def hook_error_ratio(df: pl.DataFrame, eps: float = 1e-12) -> pl.DataFrame:
-    """Tensor-level Ekka error ratio per hook, from the output of ``compare`` with a baseline.
+    """Tensor-level Ekka error ratio per hook, from ``compare`` run with a baseline.
 
-    The Frobenius norm over all positions is ``sqrt(sum(per-position norm ** 2))``,
-    so the ratio is ``||test - ref||_F / (||baseline - ref||_F + eps)`` per hook.
+    The ratio is ``||test - ref||_F / (||baseline - ref||_F + eps)``, where the
+    Frobenius norm is ``sqrt(sum(per-position norm ** 2))``.
 
     Returns:
         ``hook | layer | num | den | error_ratio`` in the order of ``df``.
