@@ -99,9 +99,8 @@ def boot(path: str, cfg: RunConfig, device: str) -> TransformerBridge:
         model = TransformerBridge.boot_transformers(
             path, tokenizer=tok, hf_model=hf, dtype=dtype
         )
-    # attn_in and split_qkv_input are mutually exclusive
-    model.set_use_attn_result(True)
-    model.set_use_split_qkv_input(True)
+    # Not attn_result or split_qkv_input: they matmul the raw q/k/v/o ``.weight``,
+    # which int4 runs store packed.
     model.set_use_hook_mlp_in(True)
 
     inner = cast(PreTrainedModel, model.original_model)
