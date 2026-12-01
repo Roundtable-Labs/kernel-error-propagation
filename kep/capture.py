@@ -47,6 +47,12 @@ CONFIGS: dict[str, RunConfig] = {
         RunConfig(name="ref", dtype="float32"),
         RunConfig(name="baseline", dtype="bfloat16"),
         RunConfig(name="repeat", dtype="bfloat16"),
+        RunConfig(
+            name="int4",
+            dtype="bfloat16",
+            attn_impl="eager",
+            quant=QuantConfig(method="nf4", bits=4, group_size=64),
+        ),
     )
 }
 

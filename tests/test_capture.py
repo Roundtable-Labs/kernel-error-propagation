@@ -10,14 +10,20 @@ import torch
 from pydantic import ValidationError
 
 from kep.capture import CONFIGS, DTYPES, RunConfig, capture_all
+from kep.quant import QuantConfig
 
 
 def test_configs_are_the_runs_of_the_error_ratio():
-    assert list(CONFIGS) == ["ref", "baseline", "repeat"]
+    assert list(CONFIGS) == ["ref", "baseline", "repeat", "int4"]
     assert {n: (c.dtype, c.attn_impl, c.quant) for n, c in CONFIGS.items()} == {
         "ref": ("float32", "eager", None),
         "baseline": ("bfloat16", "eager", None),
         "repeat": ("bfloat16", "eager", None),
+        "int4": (
+            "bfloat16",
+            "eager",
+            QuantConfig(method="nf4", bits=4, group_size=64),
+        ),
     }
 
 
