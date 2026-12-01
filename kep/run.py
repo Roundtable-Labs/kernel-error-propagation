@@ -32,6 +32,12 @@ class RunMeta(BaseModel):
     """In firing order."""
     aliases: dict[str, str] = {}
     """Hook name -> name it is an exact alias of; filled by ``Run.save``."""
+    quant: str | None = None
+    """``QuantConfig`` of the run as JSON, None if unquantized; filled by ``capture_all``."""
+    torch_version: str | None = None
+    """Kernel selection and dtype behaviour can change between torch versions."""
+    transformers_version: str | None = None
+    """The HF model code can change between transformers versions."""
 
     def is_comparable_to(self, other: "RunMeta") -> bool:
         """True if the activations of both runs line up.
@@ -105,6 +111,8 @@ class Run:
             tokens=tok.batch_decode(ids[0, :, None]),
             tl_version=version("transformer-lens"),
             hooks=list(acts),
+            torch_version=version("torch"),
+            transformers_version=version("transformers"),
         )
         return cls(meta, acts)
 
