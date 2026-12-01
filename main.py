@@ -30,7 +30,7 @@ text = tok.apply_chat_template(
     tokenize=False,
 )
 
-# %% capture every config in CONFIGS into RUNS
+# %% capture every config
 paths = capture_all(P, text, RUNS, CONFIGS.values(), D)
 
 # %%
@@ -39,12 +39,12 @@ assert ref_run.meta.is_comparable_to(base_run.meta)
 assert ref_run.meta.is_comparable_to(test_run.meta)
 log.info(ref_run.summary("blocks.0."))  # print(ref_run) for all hooks
 
-# %% Ekka error ratio of TEST against ref, normalised by baseline's precision error
+# %% Ekka error ratio of TEST
 df = compare(ref_run, test_run, base_run)
 log.info(df.head())
 log.info(hook_error_ratio(df).head())
 
-# %% Ekka error ratio of every test run (repeat, int4, ...) at each block's output
+# %% error ratio of every test run at each block output
 ratios = {
     n: hook_error_ratio(compare(ref_run, Run.load(p), base_run)).filter(
         pl.col("hook").str.contains(r"^(blocks\.\d+|unembed)\.hook_out$")
@@ -63,8 +63,8 @@ model = boot(P, CONFIGS["ref"], D)
 log.info(model)
 
 
-# %% logit lens: per-layer KL(final || layer) over all positions + top-k at the last position
-# This measures the "time" it takes the model to approximate the answer, useful for seeing which layers carry importance in different tasks, but early layers KL numbers are garbage, due to different the different basis in comparison to output layer. See: https://arxiv.org/abs/2303.08112
+# %% logit lens: per-layer KL(final || layer), top-k at the last position
+# Early-layer KL is unreliable: those residuals are not in the unembed basis. See https://arxiv.org/abs/2303.08112
 @torch.no_grad()
 def kl_lens(run: Run, k: int = 3) -> None:
     dev = model.cfg.device

@@ -40,10 +40,10 @@ class RunMeta(BaseModel):
     """The HF model code can change between transformers versions."""
 
     def is_comparable_to(self, other: "RunMeta") -> bool:
-        """True if the activations of both runs line up.
+        """True if the activations line up.
 
         Ignores ``model``, ``dtype``, ``device``, ``attn_impl`` and ``tl_version``
-        because a comparison varies them, and ``aliases`` because only ``save`` fills it.
+        (a comparison varies them) and ``aliases`` (only ``save`` fills it).
         """
         return self.token_ids == other.token_ids and self.hooks == other.hooks
 
@@ -84,8 +84,8 @@ class Run:
         """Run ``model`` on ``prompt`` and keep the activation at every hook point.
 
         Args:
-            model: Model booted with ``TransformerBridge.boot_transformers`` (with a tokenizer).
-                Enable gated hooks first (``set_use_attn_result`` etc.) to capture them too.
+            model: Booted with ``TransformerBridge.boot_transformers`` and a tokenizer.
+                Enable gated hooks first (``set_use_attn_result`` etc.) to capture them.
             prompt: Exact model input, chat template already applied.
         """
         acts: dict[str, torch.Tensor] = {}
@@ -136,10 +136,10 @@ class Run:
         return out
 
     def summary(self, filter: str = "") -> str:
-        """Table of shape, dtype, stats and alias target for hooks whose name contains ``filter``.
+        """Table of shape, dtype, stats and alias target of hooks matching ``filter``.
 
-        Stats skip entries equal to the dtype minimum. These are masked attention
-        scores, and they would overflow the stats to ``inf``.
+        Stats skip entries at the dtype minimum (masked attention scores), which
+        would overflow them to ``inf``.
         """
         m, aliases = self.meta, self.aliases()
         lines = [
@@ -174,7 +174,7 @@ class Run:
         return f"Run({self.meta.model!r}, {len(self.meta.tokens)} tokens, {len(self.acts)} hooks)"
 
     def save(self, path: str | Path) -> None:
-        """Write one ``.safetensors`` file with ``meta`` as JSON in its header. Aliases are stored once."""
+        """Write a ``.safetensors`` file with ``meta`` as JSON in its header."""
         aliases = self.aliases()
         tensors = {
             n: t.contiguous().cpu() for n, t in self.acts.items() if n not in aliases
@@ -187,8 +187,6 @@ class Run:
         """Memory-map a file written by ``save``.
 
         The mapping is copy-on-write, so in-place edits never reach the file.
-        The file holds an 8-byte little-endian header length, a JSON header with
-        each tensor's dtype, shape and byte offsets, then the tensor bytes.
         """
         with open(path, "rb") as f:
             n = struct.unpack("<Q", f.read(8))[0]

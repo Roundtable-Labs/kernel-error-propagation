@@ -18,8 +18,8 @@ class QuantConfig(BaseModel):
 def hf_quant_config(q: QuantConfig) -> QuantizationConfigMixin:
     """HF ``quantization_config`` for ``from_pretrained``.
 
-    Weight-only bitsandbytes 4-bit: weights are stored packed, compute stays bf16.
-    Double quantization is off, so every group keeps its own bf16-exact scale.
+    Weight-only bitsandbytes 4-bit: weights stored packed, compute in bf16. Double
+    quantization is off, so every group keeps its own bf16-exact scale.
 
     Args:
         q: ``method`` is the 4-bit data type, ``"nf4"`` or ``"fp4"``. ``group_size``

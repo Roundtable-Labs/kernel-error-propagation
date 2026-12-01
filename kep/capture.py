@@ -23,24 +23,21 @@ SEED = 0
 
 
 class RunConfig(BaseModel):
-    """How one ``Run`` is produced."""
-
     model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     name: str
     """Key in ``CONFIGS`` and file stem of the saved run."""
     dtype: Dtype
     attn_impl: Literal["eager"] = "eager"
-    """The bridge computes Qwen3 attention itself (matmul and softmax in
-    ``PositionEmbeddingsAttentionBridge``), so the HF implementation cannot change
-    the numbers, and ``TransformerBridge`` forces ``"eager"`` anyway. Only that value
-    is accepted, so a run cannot claim a kernel it did not use."""
+    """Only ``"eager"``: the bridge computes Qwen3 attention itself
+    (``PositionEmbeddingsAttentionBridge``) and forces it, so a run cannot claim a
+    kernel it did not use."""
     quant: QuantConfig | None = None
 
 
-# ref is Y_R, baseline is X_R and repeat is X_T of the Ekka error ratio (see
-# ``kep.compare``). repeat is baseline run again: its ratio must be 1 up to the
-# nondeterminism of the machine. Quantized configs are added here as entries.
+# ref is Y_R, baseline X_R and repeat X_T of the Ekka error ratio (see
+# ``kep.compare``). repeat reruns baseline, so its ratio must be 1 up to machine
+# nondeterminism.
 CONFIGS: dict[str, RunConfig] = {
     c.name: c
     for c in (
@@ -60,8 +57,7 @@ CONFIGS: dict[str, RunConfig] = {
 def _make_reproducible(device: str) -> None:
     """Seed torch and force deterministic algorithms.
 
-    Call before the first CUDA operation, since cuBLAS reads
-    ``CUBLAS_WORKSPACE_CONFIG`` when it initialises.
+    Call before the first CUDA op: cuBLAS reads ``CUBLAS_WORKSPACE_CONFIG`` on init.
     """
     if device.startswith("cuda"):
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -73,21 +69,20 @@ def _make_reproducible(device: str) -> None:
 def boot(path: str, cfg: RunConfig, device: str) -> TransformerBridge:
     """Load the model at ``path`` as ``cfg`` describes.
 
-    Every run enables the same gated hooks, so all runs have the same hook set.
-    A quantized model is loaded by HF first and handed to the bridge, because
-    ``boot_transformers`` has no ``quantization_config`` argument.
+    Every run enables the same gated hooks. A quantized model is loaded by HF first
+    and handed to the bridge, since ``boot_transformers`` takes no
+    ``quantization_config``.
 
     Args:
         path: Local HF snapshot directory or hub id.
-        cfg: Precision, attention implementation and quantization of the run.
         device: ``"cuda"`` or ``"cpu"``.
 
     Returns:
         The booted bridge.
 
     Raises:
-        RuntimeError: If the HF model ended up with an attention implementation other
-            than ``cfg.attn_impl``.
+        RuntimeError: If HF ended up with an attention implementation other than
+            ``cfg.attn_impl``.
     """
     tok = AutoTokenizer.from_pretrained(path)
     dtype = DTYPES[cfg.dtype]
@@ -128,12 +123,12 @@ def capture_all(
 ) -> dict[str, Path]:
     """Capture ``prompt`` once per config and save every run to ``out_dir``.
 
-    Only one model is in memory at a time: each is freed before the next boots.
+    Each model is freed before the next boots.
 
     Args:
         path: Local HF snapshot directory or hub id.
         prompt: Exact model input, chat template already applied.
-        out_dir: Directory for the ``.safetensors`` files, created if missing.
+        out_dir: Created if missing.
         configs: Runs to capture. Names must be unique, as they name the files.
         device: ``"cuda"`` or ``"cpu"``.
 

@@ -1,4 +1,4 @@
-"""Tests for kep.capture that need no model and no GPU.
+"""No model, no GPU.
 
 Run from the project root:  uv run --with pytest python -m pytest tests
 """
