@@ -3,6 +3,7 @@ import logging
 import os
 from pathlib import Path
 
+import polars as pl
 import torch
 from transformers import AutoTokenizer
 
@@ -43,11 +44,19 @@ df = compare(ref_run, test_run, base_run)
 log.info(df.head())
 log.info(hook_error_ratio(df).head())
 
-# %% Ekka error ratio of int4 weights (bitsandbytes nf4, bf16 compute)
-int4_run = Run.load(capture_all(P, text, RUNS, [CONFIGS["int4"]], D)["int4"])
-df4 = compare(ref_run, int4_run, base_run)
-log.info(df4.head())
-log.info(hook_error_ratio(df4).head())
+# %% Ekka error ratio of every test run (repeat, int4, ...) at each block's output
+ratios = {
+    n: hook_error_ratio(compare(ref_run, Run.load(p), base_run)).filter(
+        pl.col("hook").str.contains(r"^(blocks\.\d+|unembed)\.hook_out$")
+    )
+    for n, p in paths.items()
+    if n not in ("ref", "baseline")
+}
+table = pl.DataFrame(
+    {"hook": ratios["int4"]["hook"]} | {n: r["error_ratio"] for n, r in ratios.items()}
+)
+with pl.Config(tbl_rows=-1):
+    log.info(table)
 
 # %%
 model = boot(P, CONFIGS["ref"], D)
