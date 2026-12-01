@@ -43,6 +43,12 @@ df = compare(ref_run, test_run, base_run)
 log.info(df.head())
 log.info(hook_error_ratio(df).head())
 
+# %% Ekka error ratio of int4 weights (bitsandbytes nf4, bf16 compute)
+int4_run = Run.load(capture_all(P, text, RUNS, [CONFIGS["int4"]], D)["int4"])
+df4 = compare(ref_run, int4_run, base_run)
+log.info(df4.head())
+log.info(hook_error_ratio(df4).head())
+
 # %%
 model = boot(P, CONFIGS["ref"], D)
 log.info(model)
