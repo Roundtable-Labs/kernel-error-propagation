@@ -48,3 +48,51 @@ It then prints the Ekka error ratio of each test run at every block output:
 R says how many times farther the test run lands from the float32 result than plain bfloat16 does. `repeat` is `baseline` run again, so its column must be 1.0. Any other value means the GPU is not deterministic. An `int4` value of 15 at `blocks.0.hook_out` means the hidden state after layer 0 is 15 times farther from `ref` than `baseline` is. Int4 loses precision on purpose, so values far above the paper's bug threshold of 1.5 are expected. Use R to compare layers and quantization methods.
 
 `blocks.N.hook_out` is the residual stream after layer N, and `unembed.hook_out` is the logits. Call `compare` directly for per-token values and the metrics `rel_l2`, `cos` and `max_abs`.
+
+## Fault sweep
+
+`kep.sweep.sweep` injects one fault per forward pass and records how far it carries. It runs on CPU and has been run on Qwen3-0.6B and SmolLM2-135M.
+
+A fault (`kep/fault.py`) replaces the activation at one hook:
+
+| Kind | `size` | Effect |
+|---|---|---|
+| `noise` | relative standard deviation | `x * (1 + size * N(0, 1))` |
+| `round` | significant bits kept | every value rounded to that many bits; bfloat16 has 8, float32 has 24 |
+| `flip` | bit position in the bfloat16 layout | one bit of one element flipped; 6 is the top mantissa bit, 14 the top exponent bit |
+| `zero` | unused | the output is lost |
+
+`grid` builds every kind and size at every site, each with its own seed:
+
+| Site | Per | What it is |
+|---|---|---|
+| `attn.q.hook_out` | head | query of one head |
+| `attn.k.hook_out`, `attn.v.hook_out` | KV head | key or value of one KV head (shared by a group of query heads under grouped-query attention) |
+| `attn.o.hook_in` | head | output of one head before the output projection |
+| `ln1.hook_out`, `ln2.hook_out` | layer | output of the norm before attention and before the FFN |
+| `attn.hook_out`, `mlp.hook_out` | layer | what attention and the FFN add to the residual stream |
+| `mlp.out.hook_in` | layer | FFN hidden layer |
+| `embed.hook_out`, `ln_final.hook_out` | model | embedding and final norm |
+
+The sweep runs the whole grid twice, with the model in float32 and in bfloat16, after one clean run in each (`kind` is `clean`). The answer is the top token of the clean float32 run.
+
+The result has one row per run and watched hook (every block output and the logits):
+
+| Column | Meaning |
+|---|---|
+| `model`, `dtype`, `site`, `fault_layer`, `head`, `kind`, `size` | the run and its fault |
+| `hook`, `layer` | where the effect is measured |
+| `rel_to_base` | `‖faulty - clean‖ / ‖clean‖`, against the clean run in the same dtype |
+| `error_ratio` | the Ekka ratio above, with the clean bfloat16 run as baseline; null in float32, which has no baseline |
+| `p_answer` | probability of the answer at the last position when this hook is read out through the final norm and the unembedding (logit lens) |
+| `margin` | log-probability of the answer minus that of the best other token, from the same readout; negative when the answer is not on top |
+| `top1`, `correct` | top token of the faulty run and whether it is the answer; `top1` is null when the logits are not finite |
+| `kl` | KL divergence from the clean float32 distribution to the faulty one, at temperature 1 |
+
+`top1`, `correct` and `kl` describe the whole run and repeat on each of its rows. Hooks before the fault have `rel_to_base` 0 and `error_ratio` 1.
+
+Three summaries read the result:
+
+- `clean(df)`: `p_answer` and `margin` per layer for the clean runs, which shows where the answer forms.
+- `effect(df, by, value)`: one row per dtype and `by` (`site` or `fault_layer`), one column per fault kind and size, aggregated at the logits. `pl.col("correct").mean()` gives the share of faults that keep the answer, `pl.col("margin").min()` the worst case.
+- `spread(df)`: median `rel_to_base` by number of layers after the fault, which shows whether an error grows or decays on its way through the model.

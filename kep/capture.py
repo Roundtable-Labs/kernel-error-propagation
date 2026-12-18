@@ -47,7 +47,7 @@ CONFIGS: dict[str, RunConfig] = {
 }
 
 
-def _make_reproducible(device: str) -> None:
+def make_reproducible(device: str) -> None:
     if device.startswith("cuda"):
         _ = os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     _ = torch.manual_seed(SEED)
@@ -96,7 +96,7 @@ def capture_all(
     if len(set(names)) != len(names):
         raise ValueError(f"config names must be unique, got {names}")
 
-    _make_reproducible(device)
+    make_reproducible(device)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: dict[str, Path] = {}
     for cfg in cfgs:

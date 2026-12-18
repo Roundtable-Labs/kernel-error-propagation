@@ -10,9 +10,11 @@ from transformers import AutoTokenizer
 from kep.capture import CONFIGS, boot, capture_all
 from kep.compare import compare, hook_error_ratio
 from kep.run import Run
+from kep.sweep import clean, effect, spread, sweep
 
 P = os.environ["HOOKED_MODEL"]
 PROMPT = "What is the capital of France?"
+ANSWER = "The capital of France is **"
 RUNS = Path("runs")
 TEST = "repeat"
 
@@ -57,6 +59,18 @@ table = pl.DataFrame(
 )
 with pl.Config(tbl_rows=-1):
     log.info(table)
+
+# %%
+RUNS.mkdir(exist_ok=True)
+sweep_df = sweep(P, text + ANSWER, D)
+sweep_df.write_parquet(RUNS / "sweep.parquet")
+with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
+    log.info(clean(sweep_df))
+    for by in ("site", "fault_layer"):
+        log.info(effect(sweep_df, by, pl.col("correct").mean()))
+        log.info(effect(sweep_df, by, pl.col("kl").median()))
+        log.info(effect(sweep_df, by, pl.col("margin").min()))
+    log.info(spread(sweep_df))
 
 # %%
 model = boot(P, CONFIGS["ref"], D)

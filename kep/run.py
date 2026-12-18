@@ -1,6 +1,7 @@
 import json
 import mmap
 import struct
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -12,6 +13,8 @@ from safetensors.torch import save_file
 from transformer_lens.hook_points import HookPoint
 from transformer_lens.model_bridge import TransformerBridge
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
+
+from kep.fault import Fault
 
 
 class RunMeta(BaseModel):
@@ -28,6 +31,7 @@ class RunMeta(BaseModel):
     hooks: list[str]
     aliases: dict[str, str] = {}
     quant: str | None = None
+    faults: list[Fault] = []
     torch_version: str | None = None
     transformers_version: str | None = None
 
@@ -63,8 +67,15 @@ class Run:
 
     @classmethod
     @torch.no_grad()
-    def capture(cls, model: TransformerBridge, prompt: str) -> "Run":
+    def capture(
+        cls,
+        model: TransformerBridge,
+        prompt: str,
+        faults: Sequence[Fault] = (),
+        keep: Callable[[str], bool] = lambda _: True,
+    ) -> "Run":
         acts: dict[str, torch.Tensor] = {}
+        fired: set[str] = set()
         tok = cast(PreTrainedTokenizerBase, model.tokenizer)
         hf = cast(PreTrainedModel, model.original_model)
 
@@ -72,10 +83,23 @@ class Run:
             assert hook.name is not None
             acts[hook.name] = x.detach()
 
+        def inject(f: Fault) -> Callable[[torch.Tensor, HookPoint], torch.Tensor]:
+            def faulty(x: torch.Tensor, hook: HookPoint) -> torch.Tensor:
+                assert hook.name is not None
+                fired.add(hook.name)
+                return f.apply(x)
+
+            return faulty
+
         ids: torch.Tensor = tok(prompt, return_tensors="pt").input_ids.to(
             model.cfg.device
         )
-        model.run_with_hooks(ids, fwd_hooks=[(lambda _: True, save)])
+        model.run_with_hooks(
+            ids, fwd_hooks=[*((f.hook, inject(f)) for f in faults), (keep, save)]
+        )
+        missing = [f.hook for f in faults if f.hook not in fired]
+        if missing:
+            raise ValueError(f"fault hooks never fired: {missing}")
         meta = RunMeta(
             model=model.cfg.model_name,
             dtype=str(model.cfg.dtype),
@@ -86,6 +110,7 @@ class Run:
             tokens=tok.batch_decode(ids[0, :, None]),
             tl_version=version("transformer-lens"),
             hooks=list(acts),
+            faults=list(faults),
             torch_version=version("torch"),
             transformers_version=version("transformers"),
         )
