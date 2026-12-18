@@ -14,7 +14,7 @@ from kep.run import Run
 P = os.environ["HOOKED_MODEL"]
 PROMPT = "What is the capital of France?"
 RUNS = Path("runs")
-TEST = "repeat"  # key in CONFIGS of the run under evaluation
+TEST = "repeat"
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger(__name__)
@@ -30,21 +30,21 @@ text = tok.apply_chat_template(
     tokenize=False,
 )
 
-# %% capture every config
+# %%
 paths = capture_all(P, text, RUNS, CONFIGS.values(), D)
 
 # %%
 ref_run, base_run, test_run = (Run.load(paths[n]) for n in ("ref", "baseline", TEST))
 assert ref_run.meta.is_comparable_to(base_run.meta)
 assert ref_run.meta.is_comparable_to(test_run.meta)
-log.info(ref_run.summary("blocks.0."))  # print(ref_run) for all hooks
+log.info(ref_run.summary("blocks.0."))
 
-# %% Ekka error ratio of TEST
+# %%
 df = compare(ref_run, test_run, base_run)
 log.info(df.head())
 log.info(hook_error_ratio(df).head())
 
-# %% error ratio of every test run at each block output
+# %%
 ratios = {
     n: hook_error_ratio(compare(ref_run, Run.load(p), base_run)).filter(
         pl.col("hook").str.contains(r"^(blocks\.\d+|unembed)\.hook_out$")
@@ -63,16 +63,15 @@ model = boot(P, CONFIGS["ref"], D)
 log.info(model)
 
 
-# %% logit lens: per-layer KL(final || layer), top-k at the last position
-# Early-layer KL is unreliable: those residuals are not in the unembed basis. See https://arxiv.org/abs/2303.08112
+# %% KL(final || layer), arXiv:2303.08112
 @torch.no_grad()
 def kl_lens(run: Run, k: int = 3) -> None:
     dev = model.cfg.device
-    ref = run["unembed.hook_out"][0].to(dev).float().log_softmax(-1)  # [pos, vocab]
+    ref = run["unembed.hook_out"][0].to(dev).float().log_softmax(-1)
     for l in range(model.cfg.n_layers):
         r = run["hook_out", l].to(dev)
         lp = model.unembed(model.ln_final(r))[0].float().log_softmax(-1)
-        kl = (ref.exp() * (ref - lp)).sum(-1)  # [pos]
+        kl = (ref.exp() * (ref - lp)).sum(-1)
         top = ", ".join(
             f"{tok.decode(t)!r} {p:.3f}" for p, t in zip(*lp[-1].exp().topk(k))
         )

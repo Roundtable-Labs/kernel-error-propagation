@@ -15,36 +15,23 @@ from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
 
 class RunMeta(BaseModel):
-    model_config = ConfigDict(use_attribute_docstrings=True)
+    model_config = ConfigDict(use_attribute_docstrings=True) #pyright: ignore[reportUnannotatedClassAttribute]
 
     model: str
     dtype: str
     device: str
     attn_impl: str
     prompt: str
-    """After any chat template."""
     token_ids: list[int]
     tokens: list[str]
-    """``token_ids`` decoded one by one."""
     tl_version: str
-    """Hook names can change between transformer-lens versions."""
     hooks: list[str]
-    """In firing order."""
     aliases: dict[str, str] = {}
-    """Hook name -> name it is an exact alias of; filled by ``Run.save``."""
     quant: str | None = None
-    """``QuantConfig`` of the run as JSON, None if unquantized; filled by ``capture_all``."""
     torch_version: str | None = None
-    """Kernel selection and dtype behaviour can change between torch versions."""
     transformers_version: str | None = None
-    """The HF model code can change between transformers versions."""
 
     def is_comparable_to(self, other: "RunMeta") -> bool:
-        """True if the activations line up.
-
-        Ignores ``model``, ``dtype``, ``device``, ``attn_impl`` and ``tl_version``
-        (a comparison varies them) and ``aliases`` (only ``save`` fills it).
-        """
         return self.token_ids == other.token_ids and self.hooks == other.hooks
 
 
@@ -66,30 +53,18 @@ _Key = tuple[int, int | torch.SymInt, torch.Size, tuple[int, ...]]
 
 
 def _storage_key(t: torch.Tensor) -> _Key:
-    """Equal keys mean two tensors view the same memory in the same way."""
     return (t.untyped_storage().data_ptr(), t.storage_offset(), t.shape, t.stride())
 
 
 @dataclass(repr=False)
 class Run:
-    """All hook activations of one forward pass."""
-
     meta: RunMeta
     acts: dict[str, torch.Tensor]
-    """Keyed by hook name. The batch dimension is kept."""
 
     @classmethod
     @torch.no_grad()
     def capture(cls, model: TransformerBridge, prompt: str) -> "Run":
-        """Run ``model`` on ``prompt`` and keep the activation at every hook point.
-
-        Args:
-            model: Booted with ``TransformerBridge.boot_transformers`` and a tokenizer.
-                Enable gated hooks first (``set_use_attn_result`` etc.) to capture them.
-            prompt: Exact model input, chat template already applied.
-        """
         acts: dict[str, torch.Tensor] = {}
-        # The bridge types these as Any and nn.Module.
         tok = cast(PreTrainedTokenizerBase, model.tokenizer)
         hf = cast(PreTrainedModel, model.original_model)
 
@@ -117,14 +92,12 @@ class Run:
         return cls(meta, acts)
 
     def __getitem__(self, key: str | tuple[str, int]) -> torch.Tensor:
-        """``run["unembed.hook_out"]`` or, for block hooks, ``run["attn.hook_pattern", 12]``."""
         if isinstance(key, tuple):
             name, layer = key
             key = f"blocks.{layer}.{name}"
         return self.acts[key]
 
     def aliases(self) -> dict[str, str]:
-        """Hook name -> earlier hook name it is an exact alias of (same memory)."""
         seen: dict[_Key, str] = {}
         out: dict[str, str] = {}
         for name, t in self.acts.items():
@@ -136,11 +109,6 @@ class Run:
         return out
 
     def summary(self, filter: str = "") -> str:
-        """Table of shape, dtype, stats and alias target of hooks matching ``filter``.
-
-        Stats skip entries at the dtype minimum (masked attention scores), which
-        would overflow them to ``inf``.
-        """
         m, aliases = self.meta, self.aliases()
         lines = [
             f"Run  {m.model}",
@@ -174,7 +142,6 @@ class Run:
         return f"Run({self.meta.model!r}, {len(self.meta.tokens)} tokens, {len(self.acts)} hooks)"
 
     def save(self, path: str | Path) -> None:
-        """Write a ``.safetensors`` file with ``meta`` as JSON in its header."""
         aliases = self.aliases()
         tensors = {
             n: t.contiguous().cpu() for n, t in self.acts.items() if n not in aliases
@@ -184,16 +151,10 @@ class Run:
 
     @classmethod
     def load(cls, path: str | Path) -> "Run":
-        """Memory-map a file written by ``save``.
-
-        The mapping is copy-on-write, so in-place edits never reach the file.
-        """
         with open(path, "rb") as f:
             n = struct.unpack("<Q", f.read(8))[0]
             header = json.loads(f.read(n))
-            buf = mmap.mmap(
-                f.fileno(), 0, access=mmap.ACCESS_COPY
-            )  # the tensors keep it alive
+            buf = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
         meta = RunMeta.model_validate_json(header.pop("__metadata__")["meta"])
         acts = {}
         for name, h in header.items():

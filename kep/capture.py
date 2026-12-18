@@ -23,21 +23,14 @@ SEED = 0
 
 
 class RunConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+    model_config= ConfigDict(frozen=True, use_attribute_docstrings=True) #pyright: ignore[reportUnannotatedClassAttribute]
 
     name: str
-    """Key in ``CONFIGS`` and file stem of the saved run."""
     dtype: Dtype
     attn_impl: Literal["eager"] = "eager"
-    """Only ``"eager"``: the bridge computes Qwen3 attention itself
-    (``PositionEmbeddingsAttentionBridge``) and forces it, so a run cannot claim a
-    kernel it did not use."""
     quant: QuantConfig | None = None
 
 
-# ref is Y_R, baseline X_R and repeat X_T of the Ekka error ratio (see
-# ``kep.compare``). repeat reruns baseline, so its ratio must be 1 up to machine
-# nondeterminism.
 CONFIGS: dict[str, RunConfig] = {
     c.name: c
     for c in (
@@ -55,35 +48,14 @@ CONFIGS: dict[str, RunConfig] = {
 
 
 def _make_reproducible(device: str) -> None:
-    """Seed torch and force deterministic algorithms.
-
-    Call before the first CUDA op: cuBLAS reads ``CUBLAS_WORKSPACE_CONFIG`` on init.
-    """
     if device.startswith("cuda"):
-        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    torch.manual_seed(SEED)
+        _ = os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    _ = torch.manual_seed(SEED)
     torch.use_deterministic_algorithms(True)
 
 
 @torch.no_grad()
 def boot(path: str, cfg: RunConfig, device: str) -> TransformerBridge:
-    """Load the model at ``path`` as ``cfg`` describes.
-
-    Every run enables the same gated hooks. A quantized model is loaded by HF first
-    and handed to the bridge, since ``boot_transformers`` takes no
-    ``quantization_config``.
-
-    Args:
-        path: Local HF snapshot directory or hub id.
-        device: ``"cuda"`` or ``"cpu"``.
-
-    Returns:
-        The booted bridge.
-
-    Raises:
-        RuntimeError: If HF ended up with an attention implementation other than
-            ``cfg.attn_impl``.
-    """
     tok = AutoTokenizer.from_pretrained(path)
     dtype = DTYPES[cfg.dtype]
     if cfg.quant is None:
@@ -100,8 +72,6 @@ def boot(path: str, cfg: RunConfig, device: str) -> TransformerBridge:
         model = TransformerBridge.boot_transformers(
             path, tokenizer=tok, hf_model=hf, dtype=dtype
         )
-    # Not attn_result or split_qkv_input: they matmul the raw q/k/v/o ``.weight``,
-    # which int4 runs store packed.
     model.set_use_hook_mlp_in(True)
 
     inner = cast(PreTrainedModel, model.original_model)
@@ -121,23 +91,6 @@ def capture_all(
     configs: Iterable[RunConfig],
     device: str,
 ) -> dict[str, Path]:
-    """Capture ``prompt`` once per config and save every run to ``out_dir``.
-
-    Each model is freed before the next boots.
-
-    Args:
-        path: Local HF snapshot directory or hub id.
-        prompt: Exact model input, chat template already applied.
-        out_dir: Created if missing.
-        configs: Runs to capture. Names must be unique, as they name the files.
-        device: ``"cuda"`` or ``"cpu"``.
-
-    Returns:
-        Config name -> path of the saved run.
-
-    Raises:
-        ValueError: If two configs share a name.
-    """
     cfgs = list(configs)
     names = [c.name for c in cfgs]
     if len(set(names)) != len(names):
@@ -153,7 +106,7 @@ def capture_all(
         paths[cfg.name] = out_dir / f"{cfg.name}.safetensors"
         run.save(paths[cfg.name])
         del model, run
-        gc.collect()
+        _ = gc.collect()
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
     return paths

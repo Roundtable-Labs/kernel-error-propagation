@@ -97,7 +97,7 @@ def test_hook_without_position_dimension_is_one_row():
     sel = df.filter(pl.col("metric") == "abs_l2")
     assert sel.height == 1
     assert sel["pos"].is_null().all() and sel["token"].is_null().all()
-    assert sel["value"][0] == pytest.approx(2.0, abs=1e-6)  # sqrt(4 * 1)
+    assert sel["value"][0] == pytest.approx(2.0, abs=1e-6)
 
 
 def test_non_floating_hooks_are_skipped():
@@ -140,8 +140,8 @@ def test_shape_mismatch_is_reported_with_the_hook_name():
 
 def test_error_ratio_is_one_for_the_same_implementation():
     torch.manual_seed(0)
-    y = torch.randn(1, 3, 16)  # full-precision reference
-    low = y + 1e-2 * torch.randn_like(y)  # low-precision result of a correct kernel
+    y = torch.randn(1, 3, 16)
+    low = y + 1e-2 * torch.randn_like(y)
     df = compare(make_run({"h": y}), make_run({"h": low.clone()}), make_run({"h": low}))
     assert col(df, "h", "error_ratio") == pytest.approx([1.0] * 3, rel=1e-6)
 
