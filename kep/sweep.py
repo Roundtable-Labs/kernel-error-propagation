@@ -1,6 +1,7 @@
 import logging
 import re
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import cast
 from zlib import crc32
 
@@ -40,6 +41,7 @@ LEVELS: tuple[tuple[Kind, float], ...] = (
 
 _WATCH = re.compile(r"^(blocks\.\d+|unembed)\.hook_out$")
 _BLOCK = r"^blocks\.(\d+)\."
+_REPO = re.compile(r"models--(.+?)/snapshots/")
 
 
 def grid(
@@ -70,6 +72,11 @@ def grid(
     ]
 
 
+def _name(path: str) -> str:
+    repo = _REPO.search(path)
+    return repo.group(1).replace("--", "/") if repo else Path(path).name
+
+
 def _watched(name: str) -> bool:
     return _WATCH.match(name) is not None
 
@@ -96,6 +103,7 @@ def sweep(
     ref = Run.capture(model, prompt, keep=_watched)
     truth = _lens(model, ref)[-1]
     answer = int(truth.argmax())
+    last = len(ref.meta.tokens) - 1
     log.info("clean answer: %r", tok.decode(answer))
 
     frames: list[pl.DataFrame] = []
@@ -103,7 +111,7 @@ def sweep(
         model = boot(path, CONFIGS[name], device)
         cfg = model.cfg
         base = Run.capture(model, prompt, keep=_watched)
-        clean = {hook: t.double() for hook, t in base.acts.items()}
+        clean = {hook: t[:, -1].double() for hook, t in base.acts.items()}
         kv_heads = cfg.n_key_value_heads or cfg.n_heads
         todo = faults or grid(cfg.n_layers, cfg.n_heads, kv_heads)
         for i, f in enumerate([None, *todo]):
@@ -116,23 +124,31 @@ def sweep(
             top = int(final.argmax())
             rest = lens.clone()
             rest[:, answer] = -torch.inf
+            ahead = (rest >= lens[:, answer : answer + 1]).sum(-1) + 1
+            finite = lens.isfinite().all(-1)
             per_hook = pl.DataFrame(
                 {
                     "hook": list(clean),
                     "rel_to_base": [
-                        ((test.acts[hook].double() - t).norm() / t.norm()).item()
+                        ((test.acts[hook][:, -1].double() - t).norm() / t.norm()).item()
                         for hook, t in clean.items()
                     ],
                     "p_answer": lens[:, answer].exp().tolist(),
                     "margin": (lens[:, answer] - rest.amax(-1)).tolist(),
-                }
+                    "rank": [
+                        r if ok else None
+                        for r, ok in zip(ahead.tolist(), finite.tolist())
+                    ],
+                },
+                schema_overrides={"rank": pl.Int32},
             )
             frames.append(
-                hook_error_ratio(compare(ref, test, base))
+                hook_error_ratio(compare(ref, test, base).filter(pl.col("pos") == last))
                 .join(per_hook, on="hook", maintain_order="left")
                 .with_columns(
                     error_ratio=pl.when(pl.col("den") > 0).then(pl.col("error_ratio")),
-                    model=pl.lit(base.meta.model),
+                    model=pl.lit(_name(path)),
+                    prompt=pl.lit(prompt),
                     dtype=pl.lit(CONFIGS[name].dtype),
                     fault=pl.lit(f.hook if f else None, dtype=pl.String),
                     head=pl.lit(f.head if f else None, dtype=pl.Int32),
@@ -145,6 +161,7 @@ def sweep(
             )
     return pl.concat(frames).select(
         "model",
+        "prompt",
         "dtype",
         pl.col("fault").str.replace(_BLOCK, "").alias("site"),
         pl.col("fault").str.extract(_BLOCK, 1).cast(pl.Int32).alias("fault_layer"),
@@ -157,6 +174,7 @@ def sweep(
         "rel_to_base",
         "p_answer",
         "margin",
+        "rank",
         "top1",
         "correct",
         "kl",
@@ -166,7 +184,9 @@ def sweep(
 def clean(df: pl.DataFrame) -> pl.DataFrame:
     return (
         df.filter(pl.col("kind") == "clean")
-        .pivot(on="dtype", index=["hook", "layer"], values=["p_answer", "margin"])
+        .pivot(
+            on="dtype", index=["hook", "layer"], values=["p_answer", "margin", "rank"]
+        )
         .drop("layer")
     )
 

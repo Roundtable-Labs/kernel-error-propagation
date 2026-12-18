@@ -80,19 +80,22 @@ The result has one row per run and watched hook (every block output and the logi
 
 | Column | Meaning |
 |---|---|
-| `model`, `dtype`, `site`, `fault_layer`, `head`, `kind`, `size` | the run and its fault |
+| `model`, `prompt`, `dtype`, `site`, `fault_layer`, `head`, `kind`, `size` | the run and its fault |
 | `hook`, `layer` | where the effect is measured |
-| `rel_to_base` | `‖faulty - clean‖ / ‖clean‖`, against the clean run in the same dtype |
-| `error_ratio` | the Ekka ratio above, with the clean bfloat16 run as baseline; null in float32, which has no baseline |
+| `rel_to_base` | `‖faulty - clean‖ / ‖clean‖` at the last position, against the clean run in the same dtype |
+| `error_ratio` | the Ekka ratio above at the last position, with the clean bfloat16 run as baseline; null in float32, which has no baseline |
 | `p_answer` | probability of the answer at the last position when this hook is read out through the final norm and the unembedding (logit lens) |
 | `margin` | log-probability of the answer minus that of the best other token, from the same readout; negative when the answer is not on top |
+| `rank` | rank of the answer in the same readout, 1 when it is on top; null when the logits are not finite |
 | `top1`, `correct` | top token of the faulty run and whether it is the answer; `top1` is null when the logits are not finite |
 | `kl` | KL divergence from the clean float32 distribution to the faulty one, at temperature 1 |
 
 `top1`, `correct` and `kl` describe the whole run and repeat on each of its rows. Hooks before the fault have `rel_to_base` 0 and `error_ratio` 1.
 
+Every measure is taken at the last position, the one the next token is read from. Measured over all positions, the norms are dominated by the first token, whose residual stream is far larger than the others in the middle layers (about 19,900 against 110 to 700 in layers 11 to 27 of SmolLM2-135M).
+
 Three summaries read the result:
 
-- `clean(df)`: `p_answer` and `margin` per layer for the clean runs, which shows where the answer forms.
+- `clean(df)`: `p_answer`, `margin` and `rank` per layer for the clean runs, which shows where the answer forms.
 - `effect(df, by, value)`: one row per dtype and `by` (`site` or `fault_layer`), one column per fault kind and size, aggregated at the logits. `pl.col("correct").mean()` gives the share of faults that keep the answer, `pl.col("margin").min()` the worst case.
-- `spread(df)`: median `rel_to_base` by number of layers after the fault, which shows whether an error grows or decays on its way through the model.
+- `spread(df)`: median `rel_to_base` by number of layers after the fault.
