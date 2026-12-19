@@ -12,6 +12,7 @@ from kep.run import Run
 
 _BLOCK = re.compile(r"^blocks\.(\d+)\.")
 _HEAD_FIRST = re.compile(r"\.attn\.(hook_pattern|hook_attn_scores|[qk]_norm\.\w+)$")
+_LOGITS = "unembed.hook_out"
 _TINY = 1e-12
 _SCHEMA = {
     "hook": pl.String,
@@ -139,6 +140,34 @@ def compare(
             cols["value"] += vals
 
     return pl.DataFrame(cols, schema=_SCHEMA)
+
+
+@torch.no_grad()
+def compare_logits(ref: Run, test: Run) -> pl.DataFrame:
+    """KL(ref || test) and top-1 agreement of the next-token distribution.
+
+    Read from `unembed.hook_out` at temperature 1, in float64. Returns rows with
+    the columns of `compare`, one per position and metric: `kl` in nats and
+    `top1`, which is 1 where both runs rank the same token first and 0 otherwise.
+    """
+    assert ref.meta.is_comparable_to(test.meta), "runs differ in token_ids or hooks"
+    r = ref.acts[_LOGITS][0].to(torch.float64).log_softmax(-1)
+    t = test.acts[_LOGITS][0].to(r.device, torch.float64).log_softmax(-1)
+    kl = (r.exp() * (r - t)).sum(-1).clamp_min(0)
+    top1 = (r.argmax(-1) == t.argmax(-1)).to(torch.float64)
+    tokens = ref.meta.tokens
+    n = len(tokens)
+    return pl.DataFrame(
+        {
+            "hook": [_LOGITS] * 2 * n,
+            "layer": [None] * 2 * n,
+            "pos": [*range(n)] * 2,
+            "token": tokens * 2,
+            "metric": ["kl"] * n + ["top1"] * n,
+            "value": kl.tolist() + top1.tolist(),
+        },
+        schema=_SCHEMA,
+    )
 
 
 def hook_error_ratio(df: pl.DataFrame, eps: float = 1e-12) -> pl.DataFrame:

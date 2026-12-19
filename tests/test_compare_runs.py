@@ -11,7 +11,7 @@ import torch
 from transformer_lens.model_bridge import TransformerBridge
 
 from kep.capture import RunConfig, boot
-from kep.compare import compare
+from kep.compare import compare, compare_logits
 from kep.run import Run
 
 PROMPT = "the capital of France is"
@@ -97,3 +97,34 @@ def test_error_at_the_last_position_is_reported_there_and_nowhere_earlier(
         (pl.col("pos") == last) & pl.col("hook").str.contains(r"[qk]_norm\.hook_out$")
     )
     assert norms.height == 4 and (norms["value"] > 0).all()
+
+
+def test_logits_of_a_run_against_itself_have_zero_kl_and_full_agreement(
+    model: TransformerBridge,
+):
+    ref = Run.capture(model, PROMPT)
+    df = compare_logits(ref, ref)
+    assert df.height == 2 * len(ref.meta.tokens)
+    assert (values(df, "kl") == 0).all()
+    assert (values(df, "top1") == 1).all()
+
+
+def test_logit_rows_stack_under_the_hook_rows(
+    model: TransformerBridge, tiny_model: str
+):
+    ref = Run.capture(model, PROMPT)
+    low = boot(tiny_model, RunConfig(name="low", dtype="bfloat16"), "cpu")
+    test = Run.capture(low, PROMPT)
+    kl = values(pl.concat([compare(ref, test), compare_logits(ref, test)]), "kl")
+    assert kl.len() == len(ref.meta.tokens)
+    assert kl.is_finite().all() and (kl > 0).all() and (kl < 0.1).all()
+
+
+def test_logit_error_at_the_last_position_is_reported_there_only(
+    model: TransformerBridge,
+):
+    ref = Run.capture(model, PROMPT)
+    test = Run.capture(model, PROMPT, hooks=[("embed.hook_out", flip_last)])
+    kl = values(compare_logits(ref, test), "kl").to_list()
+    assert kl[:-1] == [0.0] * (len(kl) - 1)
+    assert kl[-1] > 0

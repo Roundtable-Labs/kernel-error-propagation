@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 import torch
 
-from kep.compare import compare, hook_error_ratio
+from kep.compare import compare, compare_logits, hook_error_ratio
 from kep.run import Run, RunMeta
 
 TOKENS = ["a", "b", "c"]
@@ -173,3 +173,33 @@ def test_hook_error_ratio_needs_a_baseline():
     df = compare(make_run({"h": x}), make_run({"h": x + 1}))
     with pytest.raises(ValueError):
         hook_error_ratio(df)
+
+
+LOGITS = "unembed.hook_out"
+
+
+def logits(probs: list[float]) -> Run:
+    return make_run({LOGITS: torch.tensor([[probs] * 3]).log()})
+
+
+def test_kl_is_from_the_reference_to_the_test_run():
+    p, q = logits([0.75, 0.25]), logits([0.5, 0.5])
+    forward = 0.75 * math.log(1.5) + 0.25 * math.log(0.5)
+    backward = 0.5 * math.log(4 / 3)
+    assert col(compare_logits(p, q), LOGITS, "kl") == pytest.approx([forward] * 3)
+    assert col(compare_logits(q, p), LOGITS, "kl") == pytest.approx([backward] * 3)
+
+
+def test_top1_is_one_where_both_runs_rank_the_same_token_first():
+    ref = make_run({LOGITS: torch.tensor([[[2.0, 1.0], [2.0, 1.0], [1.0, 2.0]]])})
+    test = make_run({LOGITS: torch.tensor([[[9.0, 1.0], [1.0, 2.0], [1.0, 2.0]]])})
+    df = compare_logits(ref, test)
+    assert col(df, LOGITS, "top1") == [1.0, 0.0, 1.0]
+    assert df.filter(pl.col("metric") == "top1")["token"].to_list() == TOKENS
+
+
+def test_logits_shifted_by_a_constant_are_the_same_distribution():
+    x = torch.randn(1, 3, 16)
+    df = compare_logits(make_run({LOGITS: x}), make_run({LOGITS: x + 5}))
+    assert col(df, LOGITS, "kl") == pytest.approx([0.0] * 3, abs=1e-12)
+    assert col(df, LOGITS, "top1") == [1.0] * 3
