@@ -9,6 +9,7 @@ from transformers import AutoTokenizer
 
 from kep.capture import CONFIGS, RunConfig, boot, capture_all
 from kep.compare import compare, hook_error_ratio
+from kep.experiments import PROMPTS, run_experiments
 from kep.run import Run
 from kep.sweep import clean, effect, spread, sweep
 
@@ -72,6 +73,10 @@ with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
         log.info(effect(sweep_df, by, pl.col("kl").median()))
         log.info(effect(sweep_df, by, pl.col("margin").min()))
     log.info(spread(sweep_df))
+
+# %%
+experiments = run_experiments(P, PROMPTS, RUNS / "experiments", D, REF)
+log.info({name: frame.shape for name, frame in experiments.items()})
 
 # %%
 model = boot(P, REF, D)

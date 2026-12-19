@@ -116,3 +116,40 @@ Three summaries read the result:
 Compare a perturbed run with the float32 reference using `compare` for the error at every hook and position, and `compare_logits` for KL(ref || test) and top-1 agreement of the next-token distribution.
 
 Reduced precision on one subsystem (float16 or bfloat16) is not a perturbation here. The Qwen3 and SmolLM2 checkpoints already store their weights in bfloat16, so rounding the weights to bfloat16 changes none of them. The `baseline` run covers bfloat16 for the whole model.
+
+## Experiments
+
+`kep.experiments.run_experiments` runs every experiment on a list of prompts. `main.py` calls it with `PROMPTS`, five short prompts, and writes to `runs/experiments/`.
+
+| Exp. | Perturbation | Scope | Runs per prompt |
+|---|---|---|---|
+| E1 | attention, int8 and int4 | all layers | 2 |
+| E2 | FFN, int8 and int4 | all layers | 2 |
+| E3 | attention, int4 | from layer k on, for every k | one per layer |
+| E4 | FFN, int4 | from layer k on, for every k | one per layer |
+| E6 | attention output scaled by 2 | middle layer | 1 |
+| E7 | noise of 0.1 on the keys, and the causal mask dropped | middle layer | 2 |
+
+There is no E5; see the note on reduced precision above. E3 and E4 with k = 0 repeat the int4 runs of E1 and E2.
+
+Every run records three tensors per layer, `blocks.N.hook_out` (residual stream), `blocks.N.attn.hook_out` and `blocks.N.mlp.hook_out`, and the logits. The reference is run once per prompt and each perturbation boots its own model.
+
+The output directory holds:
+
+- `ref-p<i>.safetensors` and `<experiment>-<perturbation>-p<i>.safetensors`: every run, where `<i>` is the index of the prompt. `Run.load` reads them back.
+- `<experiment>.parquet`: the comparison of every run of the experiment with the reference of the same prompt.
+
+The frames have the columns of `compare` and `compare_logits`, preceded by:
+
+| Column | Meaning |
+|---|---|
+| `experiment`, `prompt` | the experiment and the prompt text |
+| `kind` | `quant`, `scale`, `noise` or `mask` |
+| `target` | `attn` or `mlp` |
+| `bits` | 8 or 4 for `quant`, else null |
+| `size` | the size of a bug, null for `quant` |
+| `inject_layer` | the first quantized layer, or the layer of the bug |
+
+The injection layer by measurement layer matrix of E3 and E4 is `rel_l2` of `blocks.N.hook_out`, with `inject_layer` as rows and `layer` as columns. It is exactly 0 where `layer` is below `inject_layer`.
+
+On Qwen3-0.6B (28 layers) the driver boots 63 perturbed models. With one prompt of 5 tokens it takes about 2 minutes on CPU and writes about 300 MB of runs; size grows with the total number of tokens, so the five default prompts (29 tokens) need an estimated 1.8 GB.

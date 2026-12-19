@@ -36,6 +36,8 @@ pip-wheel-metadata/
 
 *.log
 
+runs/
+
 .vscode/
 .idea/
 *.swp
