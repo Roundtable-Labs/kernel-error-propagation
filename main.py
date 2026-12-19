@@ -13,7 +13,6 @@ from kep.run import Run
 from kep.sweep import clean, effect, spread, sweep
 
 P = os.environ["HOOKED_MODEL"]
-# float32 is the clean reference; a bfloat16 one carries its own rounding error.
 REF = RunConfig(name="ref", dtype="float32", attn_impl="eager")
 PROMPT = "What is the capital of France?"
 ANSWER = "The capital of France is **"
