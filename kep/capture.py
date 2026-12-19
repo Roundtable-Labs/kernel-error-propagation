@@ -28,6 +28,8 @@ class RunConfig(BaseModel):
     name: str
     dtype: Dtype
     attn_impl: Literal["eager"] = "eager"
+    """Eager is the only value: TransformerBridge computes attention itself and
+    never calls the HF attention function, so the HF setting changes no number."""
     quant: QuantConfig | None = None
 
 

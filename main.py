@@ -7,12 +7,14 @@ import polars as pl
 import torch
 from transformers import AutoTokenizer
 
-from kep.capture import CONFIGS, boot, capture_all
+from kep.capture import CONFIGS, RunConfig, boot, capture_all
 from kep.compare import compare, hook_error_ratio
 from kep.run import Run
 from kep.sweep import clean, effect, spread, sweep
 
 P = os.environ["HOOKED_MODEL"]
+# float32 is the clean reference; a bfloat16 one carries its own rounding error.
+REF = RunConfig(name="ref", dtype="float32", attn_impl="eager")
 PROMPT = "What is the capital of France?"
 ANSWER = "The capital of France is **"
 RUNS = Path("runs")
@@ -33,7 +35,7 @@ text = tok.apply_chat_template(
 )
 
 # %%
-paths = capture_all(P, text, RUNS, CONFIGS.values(), D)
+paths = capture_all(P, text, RUNS, (CONFIGS | {REF.name: REF}).values(), D)
 
 # %%
 ref_run, base_run, test_run = (Run.load(paths[n]) for n in ("ref", "baseline", TEST))
@@ -73,7 +75,7 @@ with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
     log.info(spread(sweep_df))
 
 # %%
-model = boot(P, CONFIGS["ref"], D)
+model = boot(P, REF, D)
 log.info(model)
 
 
