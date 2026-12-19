@@ -11,7 +11,7 @@ import torch
 from kep.run import Run
 
 _BLOCK = re.compile(r"^blocks\.(\d+)\.")
-_ATTN_GRID = ("hook_pattern", "hook_attn_scores")
+_HEAD_FIRST = re.compile(r"\.attn\.(hook_pattern|hook_attn_scores|[qk]_norm\.\w+)$")
 _TINY = 1e-12
 _SCHEMA = {
     "hook": pl.String,
@@ -24,9 +24,8 @@ _SCHEMA = {
 
 
 def _pos_dim(name: str, t: torch.Tensor, n_pos: int) -> int | None:
-    if name.endswith(_ATTN_GRID):
-        return 2 if t.ndim == 4 and t.shape[2] == n_pos else None
-    return 1 if t.ndim >= 2 and t.shape[1] == n_pos else None
+    dim = 2 if _HEAD_FIRST.search(name) else 1
+    return dim if t.ndim > dim and t.shape[dim] == n_pos else None
 
 
 def _masked(t: torch.Tensor) -> torch.Tensor:
@@ -52,7 +51,7 @@ def _metrics(r: torch.Tensor, d: torch.Tensor) -> dict[str, torch.Tensor]:
     x = r + d
     rn, xn, dn = r.norm(dim=1), x.norm(dim=1), d.norm(dim=1)
     cos = (x * r).sum(dim=1) / (rn * xn).clamp_min(torch.finfo(torch.float64).tiny)
-    cos = torch.where((rn == 0) & (xn == 0), torch.ones_like(cos), cos)
+    cos = torch.where(dn == 0, torch.ones_like(cos), cos.clamp(-1, 1))
     return {
         "abs_l2": dn,
         "rel_l2": dn / (rn + _TINY),
@@ -80,6 +79,19 @@ def _check_shape(name: str, ref: torch.Tensor, other: torch.Tensor) -> None:
 def compare(
     ref: Run, test: Run, baseline: Run | None = None, *, eps: float = 1e-12
 ) -> pl.DataFrame:
+    """Error of `test` against `ref` at every hook and position, in long format.
+
+    Both runs must have the same token ids and hooks. A hook that is an alias of
+    another in every run is compared once. Values are compared in float64, so
+    runs of different dtypes compare exactly. Attention scores masked in both
+    runs are left out.
+
+    Returns one row per hook, position and metric, with columns
+    `hook | layer | pos | token | metric | value`. `layer` is null outside the
+    blocks. Metrics are `abs_l2` (norm of the difference), `rel_l2` (the same
+    over the norm of `ref`), `cos` and `max_abs`, each over everything but the
+    position axis; with a baseline also `base_abs_l2` and `error_ratio`.
+    """
     assert ref.meta.is_comparable_to(test.meta), "runs differ in token_ids or hooks"
     others = [test] if baseline is None else [test, baseline]
     if baseline is not None:
