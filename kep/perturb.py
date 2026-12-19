@@ -1,11 +1,9 @@
 """Perturbations of the model for the experiments.
 
-A  Quant: fake integer quantization of the attention or FFN projection weights.
-B  Round: the same projections in a 16-bit float. Their weights and their
-   outputs are rounded to it and back; the arithmetic stays in the model dtype.
-C  Bug: a deliberate error in the attention of one layer, applied through a hook.
+Quant: fake integer quantization of the attention or FFN projection weights.
+Bug: a deliberate error in the attention of one layer, applied through a hook.
 
-A and B change weights in place, so every perturbed run boots its own model.
+Quant changes weights in place, so every perturbed run boots its own model.
 """
 
 from typing import ClassVar, Literal
@@ -21,7 +19,6 @@ from kep.run import Hook
 
 Target = Literal["attn", "mlp"]
 
-_LOW = {"float16": torch.float16, "bfloat16": torch.bfloat16}
 _PROJECTIONS = {"attn": ("q", "k", "v", "o"), "mlp": ("gate", "in", "out")}
 
 
@@ -31,14 +28,6 @@ class Quant(BaseModel):
     target: Target
     bits: Literal[4, 8]
     group: int = 128
-    first_layer: int = 0
-
-
-class Round(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
-    kind: Literal["round"] = "round"
-    target: Target
-    dtype: Literal["float16", "bfloat16"]
     first_layer: int = 0
 
 
@@ -54,7 +43,7 @@ class Bug(BaseModel):
     seed: int = 0
 
 
-Perturbation = Quant | Round | Bug
+Perturbation = Quant | Bug
 
 
 def fake_quant(w: torch.Tensor, bits: int, group: int) -> torch.Tensor:
@@ -89,16 +78,10 @@ def _bug(p: Bug) -> list[Hook]:
             return [(attn + "hook_attn_scores", _unmask)]
 
 
-def _projections(
-    model: TransformerBridge, p: Quant | Round
-) -> list[tuple[str, nn.Linear]]:
+def _projections(model: TransformerBridge, p: Quant) -> list[nn.Linear]:
     found = [
-        (
-            f"blocks.{layer}.{p.target}.{name}",
-            getattr(getattr(block, p.target), name).original_component,
-        )
-        for layer, block in enumerate(model.blocks)
-        if layer >= p.first_layer
+        getattr(getattr(block, p.target), name).original_component
+        for block in model.blocks[p.first_layer :]
         for name in _PROJECTIONS[p.target]
     ]
     if not found:
@@ -117,18 +100,6 @@ def boot_perturbed(
     model = boot(path, cfg, device)
     if isinstance(p, Bug):
         return model, _bug(p)
-    sites = _projections(model, p)
-    if isinstance(p, Quant):
-        for _, linear in sites:
-            _ = linear.weight.copy_(fake_quant(linear.weight, p.bits, p.group))
-        return model, []
-    if cfg.dtype == p.dtype:
-        raise ValueError(f"the model already runs in {p.dtype}")
-    low = _LOW[p.dtype]
-
-    def rounded(x: torch.Tensor) -> torch.Tensor:
-        return x.to(low).to(x.dtype)
-
-    for _, linear in sites:
-        _ = linear.weight.copy_(rounded(linear.weight))
-    return model, [(name + ".hook_out", rounded) for name, _ in sites]
+    for linear in _projections(model, p):
+        _ = linear.weight.copy_(fake_quant(linear.weight, p.bits, p.group))
+    return model, []

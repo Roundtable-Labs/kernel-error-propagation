@@ -99,3 +99,20 @@ Three summaries read the result:
 - `clean(df)`: `p_answer`, `margin` and `rank` per layer for the clean runs, which shows where the answer forms.
 - `effect(df, by, value)`: one row per dtype and `by` (`site` or `fault_layer`), one column per fault kind and size, aggregated at the logits. `pl.col("correct").mean()` gives the share of faults that keep the answer, `pl.col("margin").min()` the worst case.
 - `spread(df)`: median `rel_to_base` by number of layers after the fault.
+
+## Perturbations
+
+`kep/perturb.py` describes one perturbation of the model. `boot_perturbed` boots a fresh model with it applied, so perturbations never stack, and the captured run records the perturbation in its metadata.
+
+| Perturbation | Effect | Parameters |
+|---|---|---|
+| `Quant` | fake int8 or int4 quantization of the projection weights of attention (q, k, v, o) or of the FFN (gate, in, out) | `target`, `bits`, `group` (128), `first_layer` |
+| `Bug`, kind `scale` | the attention output of one layer is multiplied by `size` | `layer`, `size` |
+| `Bug`, kind `noise` | the keys of one layer are multiplied by `1 + size * N(0, 1)` | `layer`, `size`, `seed` |
+| `Bug`, kind `mask` | the causal mask of one layer is dropped: masked scores become 0, so a token attends to the tokens after it | `layer` |
+
+`Quant` is symmetric and rounds to nearest. Each run of `group` input weights of an output row has its own step, `max|w| / (2^(bits-1) - 1)`, so int4 uses the levels -7 to 7 and int8 the levels -127 to 127. Layers below `first_layer` keep their weights. It simulates the numbers of an integer kernel, not its speed.
+
+Compare a perturbed run with the float32 reference using `compare` for the error at every hook and position, and `compare_logits` for KL(ref || test) and top-1 agreement of the next-token distribution.
+
+Reduced precision on one subsystem (float16 or bfloat16) is not a perturbation here. The Qwen3 and SmolLM2 checkpoints already store their weights in bfloat16, so rounding the weights to bfloat16 changes none of them. The `baseline` run covers bfloat16 for the whole model.

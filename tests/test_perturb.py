@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from kep.capture import RunConfig, boot
-from kep.perturb import Bug, Perturbation, Quant, Round, boot_perturbed, fake_quant
+from kep.perturb import Bug, Perturbation, Quant, boot_perturbed, fake_quant
 from kep.run import Run
 
 PROMPT = "the capital of France is"
@@ -81,23 +81,8 @@ def test_only_the_chosen_weights_from_the_chosen_layer_change(
     assert all(f"layers.1.{part}." in n and n.endswith("proj.weight") for n in changed)
 
 
-def test_rounded_weights_are_exact_in_the_low_dtype(tiny_model: str):
-    after = weights(tiny_model, Round(target="mlp", dtype="bfloat16"))
-    w = after["model.layers.0.mlp.down_proj.weight"]
-    assert w.dtype == torch.float32
-    assert torch.equal(w.to(torch.bfloat16).float(), w)
-
-
-@pytest.mark.parametrize(
-    "p",
-    [
-        Quant(target="attn", bits=4, first_layer=1),
-        Round(target="attn", dtype="bfloat16", first_layer=1),
-    ],
-)
-def test_error_starts_at_the_first_perturbed_layer(
-    tiny_model: str, ref: Run, p: Quant | Round
-):
+def test_error_starts_at_the_first_perturbed_layer(tiny_model: str, ref: Run):
+    p = Quant(target="attn", bits=4, first_layer=1)
     test = run(tiny_model, p)
     before = [n for n in ref.acts if n.startswith(("embed.", "blocks.0."))]
     assert all(torch.equal(test[n], ref[n]) for n in before)
@@ -105,38 +90,10 @@ def test_error_starts_at_the_first_perturbed_layer(
     assert test.meta.perturbation == p.model_dump(mode="json")
 
 
-@pytest.mark.parametrize(
-    ("target", "names"),
-    [("attn", ["q", "k", "v", "o"]), ("mlp", ["gate", "in", "out"])],
-)
-def test_rounding_makes_every_projection_output_exact_in_the_low_dtype(
-    tiny_model: str, ref: Run, target: str, names: list[str]
-):
-    test = run(tiny_model, Round(target=target, dtype="bfloat16", first_layer=1))
-    for name in names:
-        hook = f"{target}.{name}.hook_out"
-        kept, changed = test[hook, 0], test[hook, 1]
-        assert torch.equal(kept, ref[hook, 0])
-        assert not torch.equal(kept.to(torch.bfloat16).float(), kept)
-        assert torch.equal(changed.to(torch.bfloat16).float(), changed)
-
-
-@pytest.mark.parametrize(
-    ("cfg", "p", "why"),
-    [
-        (REF, Quant(target="attn", bits=4, first_layer=2), "selects no layer"),
-        (
-            RunConfig(name="low", dtype="bfloat16"),
-            Round(target="mlp", dtype="bfloat16"),
-            "already runs in bfloat16",
-        ),
-    ],
-)
-def test_perturbation_that_would_change_nothing_is_an_error(
-    tiny_model: str, cfg: RunConfig, p: Quant | Round, why: str
-):
-    with pytest.raises(ValueError, match=why):
-        _ = boot_perturbed(tiny_model, cfg, "cpu", p)
+def test_perturbation_that_selects_no_layer_is_an_error(tiny_model: str):
+    p = Quant(target="attn", bits=4, first_layer=2)
+    with pytest.raises(ValueError, match="selects no layer"):
+        _ = boot_perturbed(tiny_model, REF, "cpu", p)
 
 
 def test_scale_bug_multiplies_the_attention_output_of_one_layer(
