@@ -8,13 +8,15 @@ from pathlib import Path
 from typing import cast, override
 
 import torch
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 from safetensors.torch import save_file
 from transformer_lens.hook_points import HookPoint
 from transformer_lens.model_bridge import TransformerBridge
 from transformers import PreTrainedModel, PreTrainedTokenizerBase
 
 from kep.fault import Fault
+
+Hook = tuple[str, Callable[[torch.Tensor], torch.Tensor]]
 
 
 class RunMeta(BaseModel):
@@ -32,6 +34,9 @@ class RunMeta(BaseModel):
     aliases: dict[str, str] = {}
     quant: str | None = None
     faults: list[Fault] = []
+    perturbation: dict[str, JsonValue] | None = None
+    """What was done to the model or its activations for this run, as the caller
+    describes it. None for an unperturbed run."""
     torch_version: str | None = None
     transformers_version: str | None = None
 
@@ -73,6 +78,8 @@ class Run:
         prompt: str,
         faults: Sequence[Fault] = (),
         keep: Callable[[str], bool] = lambda _: True,
+        hooks: Sequence[Hook] = (),
+        perturbation: dict[str, JsonValue] | None = None,
     ) -> "Run":
         acts: dict[str, torch.Tensor] = {}
         fired: set[str] = set()
@@ -83,23 +90,26 @@ class Run:
             assert hook.name is not None
             acts[hook.name] = x.detach()
 
-        def inject(f: Fault) -> Callable[[torch.Tensor, HookPoint], torch.Tensor]:
-            def faulty(x: torch.Tensor, hook: HookPoint) -> torch.Tensor:
-                assert hook.name is not None
-                fired.add(hook.name)
-                return f.apply(x)
+        def inject(
+            name: str, fn: Callable[[torch.Tensor], torch.Tensor]
+        ) -> Callable[[torch.Tensor, HookPoint], torch.Tensor]:
+            def edit(x: torch.Tensor, hook: HookPoint) -> torch.Tensor:
+                fired.add(name)
+                return fn(x)
 
-            return faulty
+            return edit
+
+        edits: list[Hook] = [*((f.hook, f.apply) for f in faults), *hooks]
 
         ids: torch.Tensor = tok(prompt, return_tensors="pt").input_ids.to(
             model.cfg.device
         )
         model.run_with_hooks(
-            ids, fwd_hooks=[*((f.hook, inject(f)) for f in faults), (keep, save)]
+            ids, fwd_hooks=[*((n, inject(n, fn)) for n, fn in edits), (keep, save)]
         )
-        missing = [f.hook for f in faults if f.hook not in fired]
+        missing = [name for name, _ in edits if name not in fired]
         if missing:
-            raise ValueError(f"fault hooks never fired: {missing}")
+            raise ValueError(f"hooks never fired: {missing}")
         meta = RunMeta(
             model=model.cfg.model_name,
             dtype=str(model.cfg.dtype),
@@ -111,6 +121,7 @@ class Run:
             tl_version=version("transformer-lens"),
             hooks=list(acts),
             faults=list(faults),
+            perturbation=perturbation,
             torch_version=version("torch"),
             transformers_version=version("transformers"),
         )
