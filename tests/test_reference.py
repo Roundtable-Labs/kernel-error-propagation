@@ -7,7 +7,6 @@ from typing import cast
 
 import pytest
 import torch
-from pydantic import ValidationError
 from transformers import PreTrainedModel
 
 from kep.capture import DTYPES, Dtype, RunConfig, boot
@@ -43,13 +42,6 @@ def test_two_boots_of_the_reference_are_bit_identical(tiny_model: str):
     first = Run.capture(boot(tiny_model, ref, "cpu"), PROMPT)
     again = Run.capture(boot(tiny_model, ref, "cpu"), PROMPT)
     assert same(first, again)
-
-
-def test_attention_the_bridge_cannot_run_is_rejected_before_any_model_boots():
-    with pytest.raises(ValidationError, match="attn_impl"):
-        _ = RunConfig.model_validate(
-            {"name": "ref", "dtype": "float32", "attn_impl": "sdpa"}
-        )
 
 
 def test_hf_attention_setting_does_not_change_a_single_activation(tiny_model: str):

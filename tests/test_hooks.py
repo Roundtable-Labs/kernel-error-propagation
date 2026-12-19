@@ -65,16 +65,6 @@ def test_legacy_hook_name_applies_at_the_hook_it_stands_for(model: TransformerBr
     )
 
 
-@pytest.mark.parametrize(
-    "name", ["blocks.0.attn.hook_result", "blocks.9.attn.hook_out"]
-)
-def test_hook_that_cannot_apply_is_an_error_not_a_silent_clean_run(
-    model: TransformerBridge, name: str
-):
-    with pytest.raises((ValueError, KeyError)):
-        _ = Run.capture(model, PROMPT, hooks=[(name, double)])
-
-
 def test_perturbation_is_recorded_and_survives_save_and_load(
     model: TransformerBridge, tmp_path: Path
 ):

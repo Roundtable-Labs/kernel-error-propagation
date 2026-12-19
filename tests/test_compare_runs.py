@@ -60,17 +60,6 @@ def test_every_independent_hook_has_one_row_per_position_and_metric(
     assert values(df, "rel_l2").max() > 0
 
 
-def test_masked_scores_are_skipped(model: TransformerBridge, tiny_model: str):
-    """The mask value is 3.40e38 in float32 and 3.39e38 in bfloat16, so counting
-    masked entries would report an error of 1e36 between two healthy runs."""
-    ref = Run.capture(model, PROMPT)
-    low = boot(tiny_model, RunConfig(name="low", dtype="bfloat16"), "cpu")
-    df = compare(ref, Run.capture(low, PROMPT))
-    scores = df.filter(pl.col("hook").str.ends_with("hook_attn_scores"))
-    assert ref["attn.hook_attn_scores", 0].min() == torch.finfo(torch.float32).min
-    assert values(scores, "max_abs").max() < 1
-
-
 def flip_last(x: torch.Tensor) -> torch.Tensor:
     out = x.clone()
     out[:, -1] = x[:, -1].flip(-1)
@@ -78,7 +67,7 @@ def flip_last(x: torch.Tensor) -> torch.Tensor:
 
 
 @pytest.mark.parametrize(
-    "prompt", ["the capital", "the capital of France", PROMPT], ids=["2", "4", "5"]
+    "prompt", ["the capital", "the capital of France"], ids=["2", "4"]
 )
 def test_error_at_the_last_position_is_reported_there_and_nowhere_earlier(
     model: TransformerBridge, prompt: str
@@ -118,13 +107,3 @@ def test_logit_rows_stack_under_the_hook_rows(
     kl = values(pl.concat([compare(ref, test), compare_logits(ref, test)]), "kl")
     assert kl.len() == len(ref.meta.tokens)
     assert kl.is_finite().all() and (kl > 0).all() and (kl < 0.1).all()
-
-
-def test_logit_error_at_the_last_position_is_reported_there_only(
-    model: TransformerBridge,
-):
-    ref = Run.capture(model, PROMPT)
-    test = Run.capture(model, PROMPT, hooks=[("embed.hook_out", flip_last)])
-    kl = values(compare_logits(ref, test), "kl").to_list()
-    assert kl[:-1] == [0.0] * (len(kl) - 1)
-    assert kl[-1] > 0

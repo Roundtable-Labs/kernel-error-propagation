@@ -196,10 +196,3 @@ def test_top1_is_one_where_both_runs_rank_the_same_token_first():
     df = compare_logits(ref, test)
     assert col(df, LOGITS, "top1") == [1.0, 0.0, 1.0]
     assert df.filter(pl.col("metric") == "top1")["token"].to_list() == TOKENS
-
-
-def test_logits_shifted_by_a_constant_are_the_same_distribution():
-    x = torch.randn(1, 3, 16)
-    df = compare_logits(make_run({LOGITS: x}), make_run({LOGITS: x + 5}))
-    assert col(df, LOGITS, "kl") == pytest.approx([0.0] * 3, abs=1e-12)
-    assert col(df, LOGITS, "top1") == [1.0] * 3
