@@ -10,6 +10,7 @@ from transformers import AutoTokenizer
 from kep.capture import CONFIGS, RunConfig, boot, capture_all
 from kep.compare import compare, hook_error_ratio
 from kep.experiments import PROMPTS, run_experiments
+from kep.gsm8k import run_gsm8k
 from kep.run import Run
 from kep.sweep import clean, effect, spread, sweep
 
@@ -77,6 +78,10 @@ with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
 # %%
 experiments = run_experiments(P, PROMPTS, RUNS / "experiments", D, REF)
 log.info({name: frame.shape for name, frame in experiments.items()})
+
+# %%
+problems, kl = run_gsm8k(P, RUNS / "gsm8k", D, REF)
+log.info(problems.group_by("class").len())
 
 # %%
 model = boot(P, REF, D)

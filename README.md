@@ -153,3 +153,27 @@ The frames have the columns of `compare` and `compare_logits`, preceded by:
 The injection layer by measurement layer matrix of E3 and E4 is `rel_l2` of `blocks.N.hook_out`, with `inject_layer` as rows and `layer` as columns. It is exactly 0 where `layer` is below `inject_layer`.
 
 On Qwen3-0.6B (28 layers) the driver boots 63 perturbed models. With one prompt of 5 tokens it takes about 2 minutes on CPU and writes about 300 MB of runs; size grows with the total number of tokens, so the five default prompts (29 tokens) need an estimated 1.8 GB.
+
+## GSM8K
+
+`kep.gsm8k.run_gsm8k` runs the same perturbations on a seeded sample of 200 problems from the GSM8K test set. `main.py` calls it after the experiments and writes to `runs/gsm8k/`.
+
+The reference model answers each problem greedily, in the chat template with thinking off, with up to 256 new tokens. Its answer is the last number of the output, and its margin is the top logit minus the second one at the first token of that number. Each problem gets a class:
+
+| Class | Problems |
+|---|---|
+| `sure` | correct, margin in the top third of the correct problems |
+| `mid` | correct, margin in the middle third |
+| `unsure` | correct, margin in the bottom third |
+| `wrong` | the answer is not the gold answer |
+
+Every perturbed model then reads the prompt and the reference's answer, and its next-token distribution is compared with the reference's at every generated position.
+
+The output directory holds:
+
+- `problems.parquet`: one row per problem, with `problem`, `question`, `text` (prompt and answer), `gold`, `answer`, `correct`, `margin`, `class`, `n_tokens`, and the positions `first_pos` and `answer_pos`, which predict the first generated token and the first token of the answer.
+- `kl.parquet`: one row per perturbation, problem, generated position and metric, with `experiment`, `perturbation`, `problem`, `pos`, `metric` and `value`. The metrics are those of `compare_logits`, `kl` and `top1`.
+
+The answer of a problem flips under a perturbation where `top1` is 0 at `answer_pos`.
+
+`batch` problems are generated at once and `forward_batch` texts are compared at once. The hook-based bugs of E6 and E7 read one text at a time, because a dropped causal mask would attend to the padding. On an RTX 4070 Ti SUPER (16 GB) the run takes 17 minutes and peaks at 11 GB.
