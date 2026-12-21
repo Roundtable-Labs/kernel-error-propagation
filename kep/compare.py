@@ -143,6 +143,18 @@ def compare(
 
 
 @torch.no_grad()
+def logit_divergence(
+    ref: torch.Tensor, test: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """KL(ref || test) in nats and top-1 agreement over the last axis, in float64."""
+    r = ref.to(torch.float64).log_softmax(-1)
+    t = test.to(r.device, torch.float64).log_softmax(-1)
+    kl = (r.exp() * (r - t)).sum(-1).clamp_min(0)
+    top1 = (r.argmax(-1) == t.argmax(-1)).to(torch.float64)
+    return kl, top1
+
+
+@torch.no_grad()
 def compare_logits(ref: Run, test: Run) -> pl.DataFrame:
     """KL(ref || test) and top-1 agreement of the next-token distribution.
 
@@ -151,10 +163,7 @@ def compare_logits(ref: Run, test: Run) -> pl.DataFrame:
     `top1`, which is 1 where both runs rank the same token first and 0 otherwise.
     """
     assert ref.meta.is_comparable_to(test.meta), "runs differ in token_ids or hooks"
-    r = ref.acts[_LOGITS][0].to(torch.float64).log_softmax(-1)
-    t = test.acts[_LOGITS][0].to(r.device, torch.float64).log_softmax(-1)
-    kl = (r.exp() * (r - t)).sum(-1).clamp_min(0)
-    top1 = (r.argmax(-1) == t.argmax(-1)).to(torch.float64)
+    kl, top1 = logit_divergence(ref.acts[_LOGITS][0], test.acts[_LOGITS][0])
     tokens = ref.meta.tokens
     n = len(tokens)
     return pl.DataFrame(
