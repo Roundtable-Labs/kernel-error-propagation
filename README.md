@@ -177,3 +177,27 @@ The output directory holds:
 The answer of a problem flips under a perturbation where `top1` is 0 at `answer_pos`.
 
 `batch` problems are generated at once and `forward_batch` texts are compared at once. The hook-based bugs of E6 and E7 read one text at a time, because a dropped causal mask would attend to the padding. On an RTX 4070 Ti SUPER (16 GB) the run takes 17 minutes and peaks at 11 GB.
+
+### Batch sizes and the plot
+
+The batch sizes depend on your video memory, so each machine sets its own in a `.env` file, which git ignores:
+
+```sh
+cp .env.example .env
+```
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `HOOKED_MODEL` | model path or hub id | none |
+| `N` | number of problems | 200 |
+| `BATCH` | problems generated at once | 16 |
+| `FWD` | texts compared at once | 4 |
+
+`main.py` reads `BATCH` and `FWD` too. `gsm8k_run.py` runs only E3 and E4, the experiments the plot needs, and logs the run time and the peak GPU memory:
+
+```sh
+uv run --env-file .env python gsm8k_run.py
+uv run --with matplotlib python plot_gsm8k.py runs/gsm8k gsm8k_propagation.png
+```
+
+The plot has one column for attention (E3) and one for the FFN (E4), over the first quantized layer. The top row is the share of answers that flip per class, on an axis that ends at 10% unless the data goes higher. The bottom row is the median KL at the answer token on a log axis. Each row shares its axis between the two columns.
