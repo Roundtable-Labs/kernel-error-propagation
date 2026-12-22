@@ -1,7 +1,7 @@
 import gc
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -182,9 +182,9 @@ def run_gsm8k(
     n: int = 200,
     seed: int = 0,
     max_new_tokens: int = 256,
-    # Tailor to your video memory.
     batch: int = 16,
     forward_batch: int = 4,
+    experiments: Collection[str] | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     make_reproducible(device)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -196,6 +196,8 @@ def run_gsm8k(
 
     measured: list[pl.DataFrame] = []
     for name, perturbations in plan(base.cfg.n_layers).items():
+        if experiments is not None and name not in experiments:
+            continue
         for p in perturbations:
             log.info("%s: %s", name, label(p))
             model, hooks = boot_perturbed(path, ref, device, p)

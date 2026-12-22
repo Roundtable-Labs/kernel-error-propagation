@@ -80,7 +80,14 @@ experiments = run_experiments(P, PROMPTS, RUNS / "experiments", D, REF)
 log.info({name: frame.shape for name, frame in experiments.items()})
 
 # %%
-problems, kl = run_gsm8k(P, RUNS / "gsm8k", D, REF)
+problems, kl = run_gsm8k(
+    P,
+    RUNS / "gsm8k",
+    D,
+    REF,
+    batch=int(os.environ.get("BATCH", "16")),
+    forward_batch=int(os.environ.get("FWD", "4")),
+)
 log.info(problems.group_by("class").len())
 
 # %%
